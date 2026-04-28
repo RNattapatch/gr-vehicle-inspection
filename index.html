@@ -1,0 +1,744 @@
+<!DOCTYPE html>
+<html lang="th" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ตรวจรับรถ — Good & Rich Forklift</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://cdn.jsdelivr.net/npm/daisyui@5/daisyui.css" rel="stylesheet" type="text/css" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { font-family: 'Sarabun', sans-serif; }
+    .screen { display: none; }
+    .screen.active { display: block; }
+
+    .photo-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+    .photo-slot {
+      position: relative; border-radius: 12px; overflow: hidden;
+      cursor: pointer; aspect-ratio: 4/3;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      transition: all 0.2s;
+    }
+    .photo-slot.empty  { border: 2px dashed #d1d5db; background: #fafafa; }
+    .photo-slot.empty:hover { border-color: #FF6B35; background: #fff8f5; }
+    .photo-slot.uploading { border: 2px solid #FF6B35; background: #fff8f5; animation: pulse-border 1s infinite; }
+    .photo-slot.done  { border: 2px solid #10b981; background: #f0fdf4; }
+    .photo-slot.error { border: 2px solid #ef4444; background: #fef2f2; }
+
+    .slot-thumb { position: absolute; inset: 0; object-fit: cover; width: 100%; height: 100%; display: none; }
+    .slot-overlay {
+      position: absolute; inset: 0; background: rgba(0,0,0,0.35);
+      display: none; align-items: center; justify-content: center; flex-direction: column; gap: 4px;
+    }
+    .photo-slot.done .slot-overlay, .photo-slot.uploading .slot-overlay, .photo-slot.error .slot-overlay { display: flex; }
+    .photo-slot.done .slot-thumb { display: block; }
+
+    @keyframes pulse-border { 0%,100%{border-color:#FF6B35;} 50%{border-color:#ffb38a;} }
+    .spin { animation: spin 0.7s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .vehicle-card { border-radius: 12px; background: white; padding: 12px; margin-bottom: 10px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
+    .vehicle-thumb-row { display: flex; gap: 4px; margin-top: 8px; }
+    .vehicle-thumb-row img { width: 44px; height: 33px; object-fit: cover; border-radius: 4px; }
+    .vehicle-thumb-placeholder { width: 44px; height: 33px; background: #f3f4f6; border-radius: 4px; display: flex; align-items: center; justify-content: center; font-size: 11px; color: #9ca3af; }
+
+    .toast-msg {
+      position: fixed; top: 72px; left: 50%;
+      transform: translateX(-50%) translateY(-20px);
+      background: #ef4444; color: white; padding: 10px 20px; border-radius: 10px;
+      font-size: 14px; font-weight: 600; z-index: 9999;
+      opacity: 0; transition: opacity 0.3s, transform 0.3s; pointer-events: none;
+      max-width: 340px; text-align: center;
+    }
+    .toast-msg.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    .toast-msg.success { background: #10b981; }
+
+    .success-hero { background: linear-gradient(135deg, #0A2540, #0d3060); padding: 48px 24px 36px; text-align: center; }
+    .success-icon { width: 72px; height: 72px; background: #10b981; border-radius: 50%; display: flex; align-items: center; justify-content: center; margin: 0 auto 16px; }
+
+    /* SVG constants — hardcoded, safe */
+    .ico-arrow { vertical-align: middle; }
+  </style>
+</head>
+<body class="bg-gray-100 min-h-screen">
+
+<!-- CONFIG -->
+<script>
+const CONFIG = {
+  WEBHOOK_PHOTO_URL:   'REPLACE_WITH_N8N_WEBHOOK_A_URL',
+  WEBHOOK_SESSION_URL: 'REPLACE_WITH_N8N_WEBHOOK_B_URL',
+  SHEETS_URL:          'REPLACE_WITH_GOOGLE_SHEETS_URL',
+  STAFF_LIST:          ['คุณออย', 'คุณแอ', 'คุณปอ', 'พนักงานรับรถ 1', 'พนักงานรับรถ 2']
+};
+</script>
+
+<div id="toast" class="toast-msg"></div>
+<input type="file" id="cam-input"  accept="image/*" capture="environment" style="display:none" />
+<input type="file" id="cam-pi-doc" accept="image/*" capture="environment" style="display:none" />
+
+<!-- ===== SCREEN 0: Session Start ===== -->
+<div id="screen-0" class="screen active">
+  <div class="sticky top-0 z-50" style="background:#0A2540;padding:14px 20px;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,0.3);">
+    <div style="font-size:10px;color:rgba(255,255,255,0.5);letter-spacing:1px;text-transform:uppercase;margin-bottom:2px;">Good &amp; Rich Forklift</div>
+    <h1 style="color:white;font-size:18px;font-weight:700;">ตรวจรับรถ</h1>
+    <div style="color:#FF6B35;font-size:12px;font-weight:500;margin-top:2px;">เริ่ม Session ใหม่</div>
+  </div>
+  <div class="max-w-lg mx-auto p-4">
+    <div class="bg-white rounded-2xl p-5 shadow-sm mb-3">
+      <div class="text-xs font-bold text-[#0A2540] uppercase tracking-wide mb-4">ข้อมูล Session</div>
+
+      <div class="mb-4">
+        <label class="block text-sm font-semibold text-[#0A2540] mb-1">ชื่อพนักงาน <span style="color:#FF6B35">*</span></label>
+        <select id="s0-staff" class="select select-bordered w-full" style="font-family:'Sarabun',sans-serif;">
+          <option value="">— เลือกชื่อ —</option>
+        </select>
+      </div>
+      <div class="mb-4">
+        <label class="block text-sm font-semibold text-[#0A2540] mb-1">เลข PI <span style="color:#FF6B35">*</span> <span class="text-xs font-normal text-gray-400">(ใบเสร็จจากโรงงาน)</span></label>
+        <input id="s0-pi" type="text" placeholder="PI-2026-XXXX" class="input input-bordered w-full" style="font-family:'Sarabun',sans-serif;" />
+      </div>
+      <div class="mb-2">
+        <label class="block text-sm font-semibold text-[#0A2540] mb-1">เลข CERT <span style="color:#FF6B35">*</span></label>
+        <input id="s0-cert" type="text" placeholder="CERT-2026-XXXX" class="input input-bordered w-full" style="font-family:'Sarabun',sans-serif;" />
+      </div>
+    </div>
+
+    <div class="bg-white rounded-2xl p-5 shadow-sm mb-4">
+      <div class="text-xs font-bold text-[#0A2540] uppercase tracking-wide mb-3">รูปใบ PI <span class="text-xs font-normal text-gray-400 normal-case">(ไม่บังคับ)</span></div>
+      <div id="pi-doc-slot" class="photo-slot empty w-full" style="height:110px;">
+        <div id="pi-doc-placeholder" class="flex flex-col items-center gap-1">
+          <svg width="30" height="30" fill="none" viewBox="0 0 24 24" stroke="#9ca3af" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+          <span class="text-xs text-gray-400">แตะเพื่อถ่ายใบ PI</span>
+        </div>
+        <img id="pi-doc-thumb" class="slot-thumb" alt="PI document" />
+        <div class="slot-overlay" id="pi-doc-overlay"></div>
+      </div>
+    </div>
+
+    <button id="btn-start" class="w-full py-4 rounded-xl text-white text-lg font-bold" style="background:#FF6B35;">
+      เริ่มตรวจรถ →
+    </button>
+  </div>
+</div>
+
+<!-- ===== SCREEN 1: Vehicle Overview ===== -->
+<div id="screen-1" class="screen">
+  <div class="sticky top-0 z-50" style="background:#0A2540;">
+    <div style="padding:12px 16px 8px;">
+      <div id="s1-pi-label"   style="color:rgba(255,255,255,0.6);font-size:11px;">PI —</div>
+      <div id="s1-cert-label" style="color:white;font-weight:700;font-size:16px;">CERT —</div>
+    </div>
+    <div style="background:#FF6B35;padding:6px 16px;">
+      <span id="s1-count" style="color:white;font-size:13px;font-weight:600;">รถที่ถ่ายแล้ว: 0 คัน</span>
+    </div>
+  </div>
+  <div class="max-w-lg mx-auto p-4">
+    <div id="s1-vehicle-list"></div>
+    <button id="btn-add-vehicle" class="w-full py-4 rounded-xl border-2 border-dashed border-gray-300 text-gray-500 font-semibold flex items-center justify-center gap-2 mb-4 transition-colors hover:border-[#FF6B35] hover:text-[#FF6B35]">
+      <svg width="22" height="22" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
+      <span id="btn-add-label">เพิ่มรถ (V001)</span>
+    </button>
+    <button id="btn-close-session" disabled class="w-full py-4 rounded-xl text-white text-base font-bold" style="background:#0A2540;opacity:0.4;">
+      ✓ ส่งครบแล้ว / ปิด Session
+    </button>
+  </div>
+</div>
+
+<!-- ===== SCREEN 2: Photo Capture ===== -->
+<div id="screen-2" class="screen">
+  <div class="sticky top-0 z-50" style="background:#0A2540;padding:12px 16px;">
+    <button id="btn-back-overview" style="color:rgba(255,255,255,0.7);font-size:13px;margin-bottom:4px;display:flex;align-items:center;gap:4px;background:none;border:none;padding:0;">
+      ← กลับ
+    </button>
+    <div id="s2-vehicle-label" style="color:white;font-weight:700;font-size:16px;">รถ V001</div>
+    <div id="s2-upload-status" style="color:#FF6B35;font-size:12px;">0/6 อัปโหลดสำเร็จ</div>
+  </div>
+  <div class="max-w-lg mx-auto p-4">
+    <div id="serial-box" class="bg-white rounded-xl p-4 mb-3 shadow-sm" style="display:none;">
+      <div class="text-xs font-bold text-[#0A2540] uppercase tracking-wide mb-2">Serial Number (OCR จาก Plate)</div>
+      <div class="flex gap-2 items-center">
+        <input id="serial-input" type="text" placeholder="กำลังอ่าน..." class="input input-bordered flex-1 text-sm" style="font-family:'Sarabun',sans-serif;" />
+        <span class="text-xs text-gray-400">แก้ได้ถ้าไม่ถูก</span>
+      </div>
+    </div>
+    <div class="bg-white rounded-2xl p-4 shadow-sm mb-4">
+      <div class="text-xs font-bold text-[#0A2540] uppercase tracking-wide mb-3">รูปบังคับ 6 มุม</div>
+      <div class="photo-grid" id="s2-photo-grid"></div>
+    </div>
+    <button id="btn-save-vehicle" disabled class="w-full py-4 rounded-xl text-white text-lg font-bold" style="background:#0A2540;opacity:0.4;">
+      บันทึกรถคันนี้
+    </button>
+  </div>
+</div>
+
+<!-- ===== SCREEN 3: Confirm ===== -->
+<div id="screen-3" class="screen">
+  <div class="sticky top-0 z-50" style="background:#0A2540;padding:14px 20px;text-align:center;">
+    <h1 style="color:white;font-size:18px;font-weight:700;">ยืนยันส่งข้อมูล</h1>
+  </div>
+  <div class="max-w-lg mx-auto p-4">
+    <div id="s3-summary" class="bg-white rounded-2xl p-5 shadow-sm mb-4"></div>
+    <button id="btn-confirm" class="w-full py-4 rounded-xl text-white text-lg font-bold flex items-center justify-center gap-2 mb-3" style="background:#FF6B35;">
+      <svg id="confirm-spinner" class="spin" width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="white" stroke-width="2.5" style="display:none;"><path stroke-linecap="round" stroke-linejoin="round" d="M4 12a8 8 0 018-8"/></svg>
+      ✓ ยืนยันส่ง
+    </button>
+    <button id="btn-back-confirm" class="w-full py-3 rounded-xl border border-gray-300 text-gray-600 font-semibold">กลับตรวจสอบ</button>
+  </div>
+</div>
+
+<!-- ===== SCREEN 4: Success ===== -->
+<div id="screen-4" class="screen min-h-screen">
+  <div class="success-hero">
+    <div class="success-icon">
+      <svg width="36" height="36" fill="none" viewBox="0 0 24 24" stroke="white" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+    </div>
+    <h2 style="color:white;font-size:22px;font-weight:700;margin-bottom:8px;">บันทึกสำเร็จ!</h2>
+    <div id="s4-pi-label"    style="color:rgba(255,255,255,0.8);font-size:14px;"></div>
+    <div id="s4-count-label" style="color:#FF6B35;font-size:16px;font-weight:600;margin-top:4px;"></div>
+  </div>
+  <div class="max-w-lg mx-auto p-4 mt-4">
+    <button id="btn-new-pi"    class="w-full py-4 rounded-xl border-2 border-[#0A2540] text-[#0A2540] font-bold text-base mb-3">เพิ่ม PI ใหม่</button>
+    <button id="btn-view-sheet" class="w-full py-4 rounded-xl text-white font-bold text-base" style="background:#0A2540;">ดูใน Google Sheets</button>
+  </div>
+</div>
+
+<!-- ===== JS ===== -->
+<script>
+// ── Utility ───────────────────────────────────────────────────────────
+function esc(s) {
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+// ── Constants ─────────────────────────────────────────────────────────
+const PHOTO_TYPES = [
+  { key: 'front', label: 'หน้า',    icon: '⬆' },
+  { key: 'back',  label: 'หลัง',    icon: '⬇' },
+  { key: 'left',  label: 'ซ้าย',    icon: '⬅' },
+  { key: 'right', label: 'ขวา',     icon: '➡' },
+  { key: 'cert',  label: 'ใบ CERT', icon: '📄' },
+  { key: 'plate', label: 'Plate',   icon: '🔢' }
+];
+
+// ── State ─────────────────────────────────────────────────────────────
+let SESSION = { sessionId:'', staffName:'', piNumber:'', certNumber:'', piDocUrl:null, vehicles:[] };
+let currentVehicleIdx = -1;
+let activeCamCb = null;
+
+// ── Init ──────────────────────────────────────────────────────────────
+document.addEventListener('DOMContentLoaded', () => {
+  const sel = document.getElementById('s0-staff');
+  CONFIG.STAFF_LIST.forEach(name => {
+    const opt = document.createElement('option');
+    opt.value = name;
+    opt.textContent = name;
+    sel.appendChild(opt);
+  });
+
+  // Camera
+  document.getElementById('cam-input').addEventListener('change', async (e) => {
+    const file = e.target.files[0]; e.target.value = '';
+    if (!file || !activeCamCb) return;
+    const cb = activeCamCb; activeCamCb = null;
+    cb(await compressImage(file));
+  });
+
+  document.getElementById('cam-pi-doc').addEventListener('change', async (e) => {
+    const file = e.target.files[0]; e.target.value = '';
+    if (!file) return;
+    uploadPiDoc(await compressImage(file));
+  });
+
+  // Button wiring (avoids inline onclick with user data)
+  document.getElementById('pi-doc-slot').addEventListener('click', () => document.getElementById('cam-pi-doc').click());
+  document.getElementById('btn-start').addEventListener('click', startSession);
+  document.getElementById('btn-add-vehicle').addEventListener('click', addVehicle);
+  document.getElementById('btn-close-session').addEventListener('click', confirmSession);
+  document.getElementById('btn-back-overview').addEventListener('click', backToOverview);
+  document.getElementById('btn-save-vehicle').addEventListener('click', saveCurrentVehicle);
+  document.getElementById('btn-confirm').addEventListener('click', submitSession);
+  document.getElementById('btn-back-confirm').addEventListener('click', () => showScreen(1));
+  document.getElementById('btn-new-pi').addEventListener('click', resetAll);
+  document.getElementById('btn-view-sheet').addEventListener('click', () => window.open(CONFIG.SHEETS_URL, '_blank'));
+});
+
+// ── Screen nav ────────────────────────────────────────────────────────
+function showScreen(n) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  document.getElementById('screen-' + n).classList.add('active');
+  window.scrollTo(0, 0);
+}
+
+// ── Screen 0 ──────────────────────────────────────────────────────────
+async function uploadPiDoc(compressed) {
+  const slot = document.getElementById('pi-doc-slot');
+  const thumb = document.getElementById('pi-doc-thumb');
+  const overlay = document.getElementById('pi-doc-overlay');
+  const placeholder = document.getElementById('pi-doc-placeholder');
+
+  thumb.src = 'data:image/jpeg;base64,' + compressed.base64;
+  thumb.style.display = 'block';
+  placeholder.style.display = 'none';
+  slot.className = 'photo-slot uploading w-full';
+  setOverlayState(overlay, 'uploading');
+
+  const piNumber = document.getElementById('s0-pi').value.trim() || 'UNKNOWN';
+  try {
+    const resp = await uploadPhotoWithRetry({ sessionId: SESSION.sessionId || 'init', piNumber, vehicleSeq: '', photoType: 'pi_doc', imageBase64: compressed.base64, imageMimeType: compressed.mimeType });
+    SESSION.piDocUrl = resp.driveUrl;
+    slot.className = 'photo-slot done w-full';
+    setOverlayState(overlay, 'done');
+  } catch(e) {
+    slot.className = 'photo-slot error w-full';
+    setOverlayState(overlay, 'error');
+    showToast('อัปโหลดใบ PI ไม่สำเร็จ ลองใหม่');
+  }
+}
+
+function startSession() {
+  const staff = document.getElementById('s0-staff').value;
+  const pi    = document.getElementById('s0-pi').value.trim();
+  const cert  = document.getElementById('s0-cert').value.trim();
+  if (!staff) { showToast('กรุณาเลือกชื่อพนักงาน'); return; }
+  if (!pi)    { showToast('กรุณากรอกเลข PI'); return; }
+  if (!cert)  { showToast('กรุณากรอกเลข CERT'); return; }
+
+  SESSION = { sessionId: pi + '_' + Date.now(), staffName: staff, piNumber: pi, certNumber: cert, piDocUrl: SESSION.piDocUrl, vehicles: [] };
+
+  document.getElementById('s1-pi-label').textContent   = 'PI: ' + pi;
+  document.getElementById('s1-cert-label').textContent = 'CERT: ' + cert;
+  renderOverview();
+  showScreen(1);
+}
+
+// ── Screen 1 ──────────────────────────────────────────────────────────
+function renderOverview() {
+  const count = SESSION.vehicles.length;
+  document.getElementById('s1-count').textContent = 'รถที่ถ่ายแล้ว: ' + count + ' คัน';
+
+  const nextNum = count + 1;
+  const nextSeq = 'V' + String(nextNum).padStart(3, '0');
+  document.getElementById('btn-add-label').textContent = 'เพิ่มรถ (' + nextSeq + ')';
+
+  const list = document.getElementById('s1-vehicle-list');
+  list.textContent = '';
+
+  SESSION.vehicles.forEach((v) => {
+    const allDone = PHOTO_TYPES.every(p => v.photos[p.key] && v.photos[p.key].status === 'done');
+
+    const card = document.createElement('div');
+    card.className = 'vehicle-card';
+
+    // Header row
+    const headerRow = document.createElement('div');
+    headerRow.style.cssText = 'display:flex;justify-content:space-between;align-items:center;';
+
+    const seqEl = document.createElement('div');
+    seqEl.className = 'font-bold text-[#0A2540]';
+    seqEl.textContent = v.vehicleSeq;
+
+    const badge = document.createElement('span');
+    badge.className = 'badge ' + (allDone ? 'badge-success' : 'badge-warning') + ' text-xs';
+    badge.textContent = allDone ? 'ครบถ้วน' : 'ไม่ครบ';
+
+    headerRow.appendChild(seqEl);
+    headerRow.appendChild(badge);
+    card.appendChild(headerRow);
+
+    // Serial number
+    if (v.serialNumber) {
+      const serialEl = document.createElement('div');
+      serialEl.className = 'text-xs text-gray-500 mt-1';
+      serialEl.textContent = 'Serial: ' + v.serialNumber;
+      card.appendChild(serialEl);
+    }
+
+    // Thumb row
+    const thumbRow = document.createElement('div');
+    thumbRow.className = 'vehicle-thumb-row';
+    PHOTO_TYPES.forEach(p => {
+      const photo = v.photos[p.key];
+      if (photo && photo.thumb) {
+        const img = document.createElement('img');
+        img.src = photo.thumb;
+        img.alt = p.label;
+        img.title = p.label;
+        thumbRow.appendChild(img);
+      } else {
+        const ph = document.createElement('div');
+        ph.className = 'vehicle-thumb-placeholder';
+        ph.title = p.label;
+        ph.textContent = p.icon;
+        thumbRow.appendChild(ph);
+      }
+    });
+    card.appendChild(thumbRow);
+    list.appendChild(card);
+  });
+
+  const hasComplete = SESSION.vehicles.some(v => PHOTO_TYPES.every(p => v.photos[p.key] && v.photos[p.key].status === 'done'));
+  const btnClose = document.getElementById('btn-close-session');
+  btnClose.disabled = !hasComplete;
+  btnClose.style.opacity = hasComplete ? '1' : '0.4';
+}
+
+function addVehicle() {
+  const seq = 'V' + String(SESSION.vehicles.length + 1).padStart(3, '0');
+  const vehicle = { vehicleSeq: seq, serialNumber: null, folderUrl: null, photos: {} };
+  PHOTO_TYPES.forEach(p => { vehicle.photos[p.key] = { url: null, thumb: null, status: 'empty' }; });
+  SESSION.vehicles.push(vehicle);
+  currentVehicleIdx = SESSION.vehicles.length - 1;
+  showCaptureScreen(currentVehicleIdx);
+}
+
+// ── Screen 2 ──────────────────────────────────────────────────────────
+function showCaptureScreen(idx) {
+  currentVehicleIdx = idx;
+  const v = SESSION.vehicles[idx];
+  document.getElementById('s2-vehicle-label').textContent = 'รถ ' + v.vehicleSeq + ' — ' + SESSION.piNumber;
+  renderPhotoGrid(idx);
+  updateCaptureStatus(idx);
+  updateSerialBox(v);
+  showScreen(2);
+}
+
+function renderPhotoGrid(idx) {
+  const v = SESSION.vehicles[idx];
+  const grid = document.getElementById('s2-photo-grid');
+  grid.textContent = '';
+
+  PHOTO_TYPES.forEach(p => {
+    const photo = v.photos[p.key];
+    const slot = document.createElement('div');
+    slot.id = 'slot-' + p.key;
+    slot.className = 'photo-slot ' + (photo.status || 'empty');
+    slot.addEventListener('click', () => triggerCapture(idx, p.key));
+
+    // Empty label (visible when empty)
+    const emptyLabel = document.createElement('div');
+    emptyLabel.id = 'empty-label-' + p.key;
+    emptyLabel.className = 'flex flex-col items-center gap-1';
+    emptyLabel.style.display = photo.status === 'empty' ? 'flex' : 'none';
+
+    const iconEl = document.createElement('div');
+    iconEl.style.fontSize = '24px';
+    iconEl.textContent = p.icon;
+
+    const labelEl = document.createElement('div');
+    labelEl.className = 'text-xs font-semibold text-gray-500';
+    labelEl.textContent = p.label;
+
+    emptyLabel.appendChild(iconEl);
+    emptyLabel.appendChild(labelEl);
+
+    // Thumbnail
+    const thumb = document.createElement('img');
+    thumb.className = 'slot-thumb';
+    thumb.id = 'thumb-' + p.key;
+    thumb.alt = p.label;
+    if (photo.thumb) { thumb.src = photo.thumb; thumb.style.display = 'block'; }
+
+    // Overlay
+    const overlay = document.createElement('div');
+    overlay.className = 'slot-overlay';
+    overlay.id = 'overlay-' + p.key;
+    setOverlayState(overlay, photo.status);
+
+    slot.appendChild(emptyLabel);
+    slot.appendChild(thumb);
+    slot.appendChild(overlay);
+    grid.appendChild(slot);
+  });
+}
+
+function setOverlayState(overlayEl, state) {
+  overlayEl.textContent = '';
+  if (state === 'uploading') {
+    const svg = createSVG('M4 12a8 8 0 018-8', 'spin', 24, 'white');
+    overlayEl.appendChild(svg);
+  } else if (state === 'done') {
+    const svg = createSVG('M5 13l4 4L19 7', '', 28, 'white');
+    overlayEl.appendChild(svg);
+  } else if (state === 'error') {
+    const svg = createSVG('M6 18L18 6M6 6l12 12', '', 24, '#ff6b6b');
+    overlayEl.appendChild(svg);
+    const retryEl = document.createElement('div');
+    retryEl.style.cssText = 'color:white;font-size:10px;margin-top:2px;';
+    retryEl.textContent = 'ลองใหม่';
+    overlayEl.appendChild(retryEl);
+  }
+}
+
+function createSVG(pathD, className, size, strokeColor) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('width', size);
+  svg.setAttribute('height', size);
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('stroke', strokeColor);
+  svg.setAttribute('stroke-width', '2.5');
+  if (className) svg.setAttribute('class', className);
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('stroke-linecap', 'round');
+  path.setAttribute('stroke-linejoin', 'round');
+  path.setAttribute('d', pathD);
+  svg.appendChild(path);
+  return svg;
+}
+
+function triggerCapture(vehicleIdx, photoType) {
+  activeCamCb = (compressed) => handlePhotoCapture(vehicleIdx, photoType, compressed);
+  document.getElementById('cam-input').click();
+}
+
+async function handlePhotoCapture(vehicleIdx, photoType, compressed) {
+  const v = SESSION.vehicles[vehicleIdx];
+  const photo = v.photos[photoType];
+
+  photo.thumb  = 'data:image/jpeg;base64,' + compressed.base64;
+  photo.status = 'uploading';
+  updateSlotUI(photoType, photo);
+
+  try {
+    const resp = await uploadPhotoWithRetry({
+      sessionId:     SESSION.sessionId,
+      piNumber:      SESSION.piNumber,
+      vehicleSeq:    v.vehicleSeq,
+      photoType,
+      imageBase64:   compressed.base64,
+      imageMimeType: compressed.mimeType
+    });
+
+    photo.url    = resp.driveUrl || '';
+    photo.status = 'done';
+    if (resp.folderUrl && !v.folderUrl) v.folderUrl = resp.folderUrl;
+    if (photoType === 'plate' && resp.serialNumber) {
+      v.serialNumber = resp.serialNumber;
+      updateSerialBox(v);
+    }
+  } catch(e) {
+    photo.status = 'error';
+    showToast('อัปโหลดไม่สำเร็จ — แตะ ' + photoType + ' เพื่อลองใหม่');
+  }
+
+  updateSlotUI(photoType, photo);
+  updateCaptureStatus(vehicleIdx);
+}
+
+function updateSlotUI(photoType, photo) {
+  const slot    = document.getElementById('slot-' + photoType);
+  const thumb   = document.getElementById('thumb-' + photoType);
+  const overlay = document.getElementById('overlay-' + photoType);
+  const label   = document.getElementById('empty-label-' + photoType);
+  if (!slot) return;
+
+  slot.className = 'photo-slot ' + photo.status;
+
+  if (thumb) {
+    if (photo.thumb) { thumb.src = photo.thumb; thumb.style.display = 'block'; }
+    else { thumb.style.display = 'none'; }
+  }
+
+  if (label) label.style.display = photo.status === 'empty' ? 'flex' : 'none';
+  if (overlay) setOverlayState(overlay, photo.status);
+}
+
+function updateCaptureStatus(vehicleIdx) {
+  const v = SESSION.vehicles[vehicleIdx];
+  const doneCount = PHOTO_TYPES.filter(p => v.photos[p.key].status === 'done').length;
+  document.getElementById('s2-upload-status').textContent = doneCount + '/6 อัปโหลดสำเร็จ';
+  const allDone = doneCount === 6;
+  const btn = document.getElementById('btn-save-vehicle');
+  btn.disabled = !allDone;
+  btn.style.opacity = allDone ? '1' : '0.4';
+}
+
+function updateSerialBox(v) {
+  const box   = document.getElementById('serial-box');
+  const input = document.getElementById('serial-input');
+  if (v.serialNumber !== null) {
+    box.style.display = 'block';
+    input.value = v.serialNumber;
+  }
+}
+
+function backToOverview() {
+  saveSerialEdit();
+  renderOverview();
+  showScreen(1);
+}
+
+function saveCurrentVehicle() {
+  saveSerialEdit();
+  renderOverview();
+  showScreen(1);
+}
+
+function saveSerialEdit() {
+  if (currentVehicleIdx < 0) return;
+  const v   = SESSION.vehicles[currentVehicleIdx];
+  const val = document.getElementById('serial-input').value.trim();
+  if (val) v.serialNumber = val;
+}
+
+// ── Screen 3 ──────────────────────────────────────────────────────────
+function confirmSession() {
+  const completed = SESSION.vehicles.filter(v => PHOTO_TYPES.every(p => v.photos[p.key].status === 'done'));
+
+  const summary = document.getElementById('s3-summary');
+  summary.textContent = '';
+
+  const title = document.createElement('div');
+  title.className = 'text-xs font-bold text-[#0A2540] uppercase tracking-wide mb-4';
+  title.textContent = 'สรุป Session';
+  summary.appendChild(title);
+
+  const rows = [
+    ['PI Number', SESSION.piNumber],
+    ['CERT', SESSION.certNumber],
+    ['พนักงาน', SESSION.staffName],
+    ['จำนวนรถ (ครบถ้วน)', completed.length + ' คัน'],
+    ['ใบ PI Doc', SESSION.piDocUrl ? '✅ อัปโหลดแล้ว' : '— ไม่มี']
+  ];
+
+  rows.forEach(([label, value]) => {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #f3f4f6;';
+    const lEl = document.createElement('span');
+    lEl.className = 'text-gray-500 text-sm';
+    lEl.textContent = label;
+    const vEl = document.createElement('span');
+    vEl.className = 'font-semibold';
+    vEl.textContent = value;
+    row.appendChild(lEl);
+    row.appendChild(vEl);
+    summary.appendChild(row);
+  });
+
+  // Vehicle badges
+  if (completed.length > 0) {
+    const badgeRow = document.createElement('div');
+    badgeRow.style.cssText = 'margin-top:12px;display:flex;flex-wrap:wrap;gap:8px;';
+    completed.forEach(v => {
+      const badge = document.createElement('span');
+      badge.className = 'badge badge-outline text-xs';
+      badge.textContent = v.vehicleSeq + (v.serialNumber ? ' · ' + v.serialNumber : '');
+      badgeRow.appendChild(badge);
+    });
+    summary.appendChild(badgeRow);
+  }
+
+  showScreen(3);
+}
+
+async function submitSession() {
+  const completed = SESSION.vehicles.filter(v => PHOTO_TYPES.every(p => v.photos[p.key].status === 'done'));
+  const btn = document.getElementById('btn-confirm');
+  btn.disabled = true;
+  document.getElementById('confirm-spinner').style.display = 'block';
+
+  const payload = {
+    staffName:   SESSION.staffName,
+    piNumber:    SESSION.piNumber,
+    certNumber:  SESSION.certNumber,
+    piDocUrl:    SESSION.piDocUrl,
+    submittedAt: new Date().toISOString(),
+    vehicles: completed.map(v => ({
+      vehicleSeq:   v.vehicleSeq,
+      serialNumber: v.serialNumber || '',
+      folderUrl:    v.folderUrl || '',
+      photos: Object.fromEntries(PHOTO_TYPES.map(p => [p.key, v.photos[p.key].url || '']))
+    }))
+  };
+
+  try {
+    const resp = await fetch(CONFIG.WEBHOOK_SESSION_URL, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+    });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+
+    document.getElementById('s4-pi-label').textContent    = 'PI: ' + SESSION.piNumber;
+    document.getElementById('s4-count-label').textContent = completed.length + ' คัน — บันทึกลง Sheets แล้ว';
+    showScreen(4);
+  } catch(e) {
+    btn.disabled = false;
+    document.getElementById('confirm-spinner').style.display = 'none';
+    showToast('ส่งข้อมูลไม่สำเร็จ กรุณาลองใหม่');
+  }
+}
+
+// ── Screen 4 ──────────────────────────────────────────────────────────
+function resetAll() {
+  SESSION = { sessionId: '', staffName: '', piNumber: '', certNumber: '', piDocUrl: null, vehicles: [] };
+  currentVehicleIdx = -1;
+  document.getElementById('s0-staff').value = '';
+  document.getElementById('s0-pi').value    = '';
+  document.getElementById('s0-cert').value  = '';
+  const piSlot = document.getElementById('pi-doc-slot');
+  piSlot.className = 'photo-slot empty w-full';
+  document.getElementById('pi-doc-thumb').style.display = 'none';
+  document.getElementById('pi-doc-placeholder').style.display = 'flex';
+  document.getElementById('pi-doc-overlay').textContent = '';
+  showScreen(0);
+}
+
+// ── Upload helpers ────────────────────────────────────────────────────
+async function uploadPhoto(payload) {
+  const resp = await fetch(CONFIG.WEBHOOK_PHOTO_URL, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+  });
+  if (!resp.ok) throw new Error('HTTP ' + resp.status);
+  return resp.json();
+}
+
+async function uploadPhotoWithRetry(payload) {
+  try { return await uploadPhoto(payload); }
+  catch(e) { return await uploadPhoto(payload); }
+}
+
+// ── Image compression ─────────────────────────────────────────────────
+function compressImage(file) {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const img = new Image();
+      img.onload = () => {
+        const MAX = 1600;
+        let { width: w, height: h } = img;
+        if (w > MAX || h > MAX) {
+          if (w > h) { h = Math.round(h * MAX / w); w = MAX; }
+          else { w = Math.round(w * MAX / h); h = MAX; }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w; canvas.height = h;
+        canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+        canvas.toBlob((blob) => {
+          const r2 = new FileReader();
+          r2.onload = (e2) => resolve({ base64: e2.result.split(',')[1], mimeType: 'image/jpeg' });
+          r2.readAsDataURL(blob);
+        }, 'image/jpeg', 0.82);
+      };
+      img.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+// ── Toast ─────────────────────────────────────────────────────────────
+let toastTimer = null;
+function showToast(msg, isError = true) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.className = 'toast-msg show' + (isError ? '' : ' success');
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.className = 'toast-msg'; }, 3500);
+}
+</script>
+</body>
+</html>
